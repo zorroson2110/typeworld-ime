@@ -32,7 +32,7 @@ def test_chat(page, case):
 
 For asynchronous Playwright, use `await assert_ime_async(field, case, messages.all_text_contents)`. Pass the method itself. TypeWorld reads it before replay, after composition and after a deliberate Enter. If the first check fails, TypeWorld stops before the deliberate keypress.
 
-By default the checks wait 30 ms after each phase. For a delayed UI, pass `settle=` with a function that waits for your own ready signal. Use an async function for the async API.
+By default the checks wait 30 ms after each phase. For a delayed UI, pass `settle=` with a function that waits for your own ready signal. Use an async function for the async API. The [asynchronous draft-save example](tests/test_browser.py) uses a local page, a fixture-controlled completion event, and the page's ready signal to catch delayed sends before deliberate Enter. Run it with the checkout setup below using `python -m pytest python/tests/test_browser.py -k async_draft_save`.
 
 ## Reuse a case from the builder
 

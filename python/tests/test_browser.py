@@ -70,3 +70,62 @@ def test_existing_draft_survives(page):
     with pytest.raises(Error, match="empty field"):
         replay_ime(field, "vi-telex")
     assert field.input_value() == "unfinished"
+
+
+@pytest.mark.parametrize("guard_confirmation", [False, True])
+def test_async_draft_save(page, guard_confirmation):
+    page.set_content("""
+        <textarea></textarea><ul></ul>
+        <output data-state="ready" data-plain-enters="0">ready</output>
+    """)
+    field = page.locator("textarea")
+    ready = page.locator("output")
+    messages = page.locator("li").all_text_contents
+    field.evaluate("""(box, guardConfirmation) => {
+        const status = document.querySelector('output');
+        box.onkeydown = async e => {
+            if (e.key !== 'Enter' || e.isComposing) return;
+            if (e.keyCode === 229 && guardConfirmation) return;
+            e.preventDefault();
+            if (e.keyCode !== 229) {
+                status.dataset.plainEnters =
+                    Number(status.dataset.plainEnters) + 1;
+            }
+            const draft = box.value;
+            status.dataset.state = 'pending';
+            status.textContent = 'pending';
+            // Model a save whose completion is controlled by the fixture.
+            await new Promise(resolve => {
+                document.addEventListener('draft-saved', resolve, {once: true});
+            });
+            const item = document.createElement('li');
+            item.textContent = draft;
+            document.querySelector('ul').append(item);
+            box.value = '';
+            status.dataset.state = 'ready';
+            status.textContent = 'ready';
+        };
+    }""", guard_confirmation)
+
+    pending = []
+
+    def settle():
+        pending.append(ready.get_attribute("data-state"))
+        if pending[-1] == "pending":
+            page.evaluate("document.dispatchEvent(new Event('draft-saved'))")
+        page.locator("output[data-state=ready]").wait_for()
+
+    # A fabricated word and simulated post-composition Enter.
+    case = dict(id="async-draft", updates=["zu", "zú", "zúmi"],
+                expected="zúmi", confirm="after")
+    if guard_confirmation:
+        assert_ime(field, case, messages, settle=settle)
+        assert pending == ["ready", "pending"]
+        assert ready.get_attribute("data-plain-enters") == "1"
+    else:
+        with pytest.raises(IMEError, match="before deliberate Enter"):
+            assert_ime(field, case, messages, settle=settle)
+        assert pending == ["pending"]
+        assert ready.get_attribute("data-plain-enters") == "0"
+    assert messages() == ["zúmi"]
+    assert field.input_value() == ""
