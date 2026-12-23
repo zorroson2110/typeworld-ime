@@ -121,6 +121,65 @@ try {
   await dialogInput.press('Escape');
   assert.equal(await dialog.isVisible(), false);
 
+  // Composing ArrowDown belongs to the IME, not the command palette.
+  // The synthetic events only test the app's handler, not a native candidate window.
+  const paletteInput = page.getByRole('combobox', { name: 'Search commands' });
+  const highlighted = () => page.locator('[role=option][aria-selected=true]').allTextContents();
+  async function mountPalette(guardComposition) {
+    await page.setContent(`
+      <input role="combobox" aria-label="Search commands" aria-controls="commands"
+        aria-expanded="true" aria-activedescendant="first">
+      <ul id="commands" role="listbox">
+        <li id="first" role="option" aria-selected="true">First command</li>
+        <li id="second" role="option" aria-selected="false">Second command</li>
+      </ul>
+    `);
+    await paletteInput.evaluate((input, guard) => {
+      const options = [...document.querySelectorAll('[role=option]')];
+      let selected = 0;
+      input.addEventListener('keydown', event => {
+        if (event.key !== 'ArrowDown') return;
+        if (guard && (event.isComposing || event.keyCode === 229)) return;
+        event.preventDefault();
+        options[selected].setAttribute('aria-selected', 'false');
+        selected = (selected + 1) % options.length;
+        options[selected].setAttribute('aria-selected', 'true');
+        input.setAttribute('aria-activedescendant', options[selected].id);
+      });
+    }, guardComposition);
+    await paletteInput.focus();
+  }
+
+  const arrowDown = isComposing => paletteInput.evaluate((input, composing) => {
+    const event = new KeyboardEvent('keydown', {
+      key: 'ArrowDown', code: 'ArrowDown', isComposing: composing,
+      bubbles: true, cancelable: true
+    });
+    input.dispatchEvent(event);
+    return event.defaultPrevented;
+  }, isComposing);
+
+  await mountPalette(false);
+  assert.deepEqual(await highlighted(), ['First command']);
+  await paletteInput.dispatchEvent('compositionstart', { data: '' });
+  // Broken control: the palette consumes the IME's navigation key.
+  assert.equal(await arrowDown(true), true);
+  assert.deepEqual(await highlighted(), ['Second command']);
+
+  await mountPalette(true);
+  assert.deepEqual(await highlighted(), ['First command']);
+  await paletteInput.dispatchEvent('compositionstart', { data: '' });
+  assert.equal(await arrowDown(true), false, 'Composing ArrowDown must not be prevented');
+  assert.deepEqual(await highlighted(), ['First command']);
+  assert.equal(await paletteInput.getAttribute('aria-activedescendant'), 'first');
+  assert.equal(await paletteInput.evaluate(input => document.activeElement === input), true);
+  await paletteInput.dispatchEvent('compositionend', { data: '' });
+  // The first plain ArrowDown moves the highlight once and leaves focus in the field.
+  assert.equal(await arrowDown(false), true);
+  assert.deepEqual(await highlighted(), ['Second command']);
+  assert.equal(await paletteInput.getAttribute('aria-activedescendant'), 'second');
+  assert.equal(await paletteInput.evaluate(input => document.activeElement === input), true);
+
   // React is a test-only dependency. Pinning 18.3.1 keeps this controlled-field
   // regression reproducible without adding React to the published runtime.
   async function mountReactField(guardComposition) {
